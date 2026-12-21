@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>特来电充电量看板</title>
+<!-- Chart.js：主 CDN 失败自动切备用 -->
+<script src="https://cdn.bootcdn.net/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+if (typeof Chart === 'undefined') {
+  document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"><\/script>');
+}
+</script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+       background:#f2f5f9;color:#1a2233;padding:16px}
+  header{background:linear-gradient(135deg,#0b5fd4,#1783ff);color:#fff;
+         border-radius:14px;padding:20px 24px;margin-bottom:16px}
+  header h1{font-size:20px;font-weight:600;letter-spacing:.5px}
+  header p{font-size:13px;opacity:.85;margin-top:6px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
+        gap:12px;margin-bottom:16px}
+  .kpi{background:#fff;border-radius:12px;padding:16px 18px;
+       box-shadow:0 1px 3px rgba(16,40,80,.08)}
+  .kpi .label{font-size:12px;color:#71809b;margin-bottom:8px}
+  .kpi .value{font-size:22px;font-weight:700;color:#0b5fd4;
+              font-variant-numeric:tabular-nums}
+  .kpi .unit{font-size:13px;font-weight:500;color:#8794ab;margin-left:3px}
+  .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
+  .card{background:#fff;border-radius:12px;padding:16px;
+        box-shadow:0 1px 3px rgba(16,40,80,.08)}
+  .card h2{font-size:14px;font-weight:600;color:#33415c;margin-bottom:12px}
+  .card .wrap{position:relative;height:240px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 10px;text-align:right;border-bottom:1px solid #eef1f6}
+  th{color:#71809b;font-weight:500;background:#fafbfd}
+  th:first-child,td:first-child{text-align:left}
+  td{font-variant-numeric:tabular-nums}
+  .full{grid-column:1/-1}
+  .err{background:#fff3f3;color:#c0392b;border-radius:12px;padding:16px;
+       font-size:14px;line-height:1.7}
+  .err code{background:#ffe0e0;padding:2px 6px;border-radius:4px}
+  footer{text-align:center;color:#98a4b8;font-size:12px;padding:20px 0 8px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>特来电充电量数据看板</h1>
+  <p id="sub">数据加载中…</p>
+</header>
+
+<div id="app"></div>
+<footer>数据来源：teld.cn 官网公开累计数据 · 每小时自动采集</footer>
+
+<script>
+/* ---------- 工具 ---------- */
+function fmtBig(n){
+  if(n===null||n===undefined||isNaN(n)) return '—';
+  n = Number(n);
+  if(Math.abs(n)>=1e8) return (n/1e8).toFixed(2)+'<span class="unit">亿</span>';
+  if(Math.abs(n)>=1e4) return (n/1e4).toFixed(2)+'<span class="unit">万</span>';
+  return n.toLocaleString('zh-CN');
+}
+function fmtNum(n,d=0){
+  if(n===null||n===undefined||isNaN(n)) return '—';
+  return Number(n).toLocaleString('zh-CN',{maximumFractionDigits:d});
+}
+function shortTime(s){ return s ? s.slice(5,16) : ''; }
+
+/* ---------- 图表通用配置 ---------- */
+const GRID = {color:'#eef1f6'};
+const AXIS = {ticks:{color:'#8794ab',font:{size:11}},grid:GRID};
+function baseOpts(yFmt){
+  return {
+    responsive:true, maintainAspectRatio:false,
+    interaction:{mode:'index',intersect:false},
+    plugins:{
+      legend:{display:false},
+      tooltip:{callbacks:{label:c=>' '+fmtNum(c.parsed.y)+(yFmt||'')}}
+    },
+    scales:{
+      x:Object.assign({},AXIS,{grid:{display:false}}),
+      y:Object.assign({},AXIS,{
+        ticks:{color:'#8794ab',font:{size:11},
+          callback:v=>Math.abs(v)>=1e4?(v/1e4).toFixed(0)+'万':v}
+      })
+    }
+  };
+}
+
+/* ---------- 渲染 ---------- */
+function render(d){
+  const o = d['概览'] || {};
+  const snaps = d['快照'] || [];
+  const days = d['日'] || [], weeks = d['周'] || [], months = d['月'] || [];
+
+  document.getElementById('sub').textContent =
+    '最后采集时间：' + (d['最后采集时间'] || '—') +
+    '　·　累计快照 ' + snaps.length + ' 条';
+
+  const app = document.getElementById('app');
+  app.innerHTML = `
+    <div class="kpis">
+      <div class="kpi"><div class="label">累计总充电量</div>
+        <div class="value">${fmtBig(o['累计总充电量'])}</div></div>
+      <div class="kpi"><div class="label">运营终端数</div>
+        <div class="value">${fmtBig(o['运营终端数'])}<span class="unit">个</span></div></div>
+      <div class="kpi"><div class="label">覆盖城市</div>
+        <div class="value">${fmtNum(o['覆盖城市'])}<span class="unit">座</span></div></div>
+      <div class="kpi"><div class="label">累计碳减排</div>
+        <div class="value">${fmtBig(o['累计碳减排'])}<span class="unit">吨</span></div></div>
+      <div class="kpi"><div class="label">累计节油量</div>
+        <div class="value">${fmtBig(o['累计节油量'])}<span class="unit">升</span></div></div>
+    </div>
+
+    <div class="charts">
+      <div class="card full"><h2>累计总充电量趋势</h2>
+        <div class="wrap"><canvas id="c-cum"></canvas></div></div>
+
+      <div class="card"><h2>本小时充电量（差分）</h2>
+        <div class="wrap"><canvas id="c-hour"></canvas></div></div>
+
+      <div class="card"><h2>日充电量</h2>
+        <div class="wrap"><canvas id="c-day"></canvas></div></div>
+
+      <div class="card"><h2>周充电量</h2>
+        <div class="wrap"><canvas id="c-week"></canvas></div></div>
+
+      <div class="card"><h2>月充电量</h2>
+        <div class="wrap"><canvas id="c-mon"></canvas></div></div>
+
+      <div class="card full"><h2>日明细</h2>
+        <table><thead><tr>
+          <th>日期</th><th>日充电量(度)</th><th>日均单桩(度/桩)</th>
+        </tr></thead><tbody>
+          ${days.slice().reverse().map(r=>`<tr>
+            <td>${r['日期']}</td>
+            <td>${fmtNum(r['日充电量'])}</td>
+            <td>${fmtNum(r['日均单桩'],2)}</td></tr>`).join('') ||
+            '<tr><td colspan="3" style="text-align:center;color:#98a4b8">暂无数据</td></tr>'}
+        </tbody></table>
+      </div>
+    </div>`;
+
+  /* --- 累计趋势 --- */
+  new Chart(document.getElementById('c-cum'), {
+    type:'line',
+    data:{
+      labels:snaps.map(s=>shortTime(s['采集时间'])),
+      datasets:[{
+        data:snaps.map(s=>s['累计总充电量']),
+        borderColor:'#1783ff', backgroundColor:'rgba(23,131,255,.10)',
+        fill:true, tension:.3, pointRadius:3, borderWidth:2
+      }]
+    },
+    options:baseOpts(' 度')
+  });
+
+  /* --- 本小时增量 --- */
+  const hs = snaps.filter(s=>s['本小时充电量']!=null);
+  new Chart(document.getElementById('c-hour'), {
+    type:'bar',
+    data:{
+      labels:hs.map(s=>shortTime(s['采集时间'])),
+      datasets:[{data:hs.map(s=>s['本小时充电量']),
+        backgroundColor:'#36b37e', borderRadius:4}]
+    },
+    options:baseOpts(' 度')
+  });
+
+  /* --- 日 --- */
+  new Chart(document.getElementById('c-day'), {
+    type:'bar',
+    data:{
+      labels:days.map(r=>r['日期'].slice(5)),
+      datasets:[{data:days.map(r=>r['日充电量']),
+        backgroundColor:'#1783ff', borderRadius:4}]
+    },
+    options:baseOpts(' 度')
+  });
+
+  /* --- 周 --- */
+  new Chart(document.getElementById('c-week'), {
+    type:'bar',
+    data:{
+      labels:weeks.map(r=>r['周起始日'].slice(5)),
+      datasets:[{data:weeks.map(r=>r['周充电量']),
+        backgroundColor:'#ff9f43', borderRadius:4}]
+    },
+    options:baseOpts(' 度')
+  });
+
+  /* --- 月 --- */
+  new Chart(document.getElementById('c-mon'), {
+    type:'bar',
+    data:{
+      labels:months.map(r=>r['月份']),
+      datasets:[{data:months.map(r=>r['月充电量']),
+        backgroundColor:'#8e6bff', borderRadius:4}]
+    },
+    options:baseOpts(' 度')
+  });
+}
+
+/* ---------- 加载数据 ---------- */
+fetch('./data.json?_=' + Date.now())
+  .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+  .then(render)
+  .catch(e=>{
+    document.getElementById('app').innerHTML = `
+      <div class="err">
+        <strong>数据加载失败：</strong>${e.message}<br><br>
+        常见原因：<br>
+        1. <code>data.json</code> 还没生成 —— 去 Actions 手动跑一次工作流<br>
+        2. 直接双击打开了本地文件 —— 浏览器会拦截 <code>file://</code> 下的 fetch，
+           请用 <code>python -m http.server</code> 或部署到 GitHub Pages 后再访问<br>
+        3. <code>data.json</code> 和 <code>index.html</code> 不在同一目录
+      </div>`;
+  });
+</script>
+</body>
+</html>

@@ -3,22 +3,24 @@ name: Teld Collect
 on:
   schedule:
     - cron: '0 * * * *'      # 每小时第0分 = 北京时间整点
-  workflow_dispatch:          # 支持手动点一下立即跑
+  workflow_dispatch:
 
 permissions:
-  contents: write             # 允许 push 回仓库
+  contents: write
 
 concurrency:
   group: teld-collect
-  cancel-in-progress: false   # 防止两次运行打架
+  cancel-in-progress: false
 
 jobs:
   collect:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5          # ← 升到 v5，消除 Node20 警告
+        with:
+          persist-credentials: true
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6      # ← 升到 v6，消除 Node20 警告
         with:
           python-version: '3.11'
 
@@ -28,9 +30,20 @@ jobs:
 
       - name: Commit & Push
         run: |
+          set -e
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data.json history.json
-          git diff --staged --quiet || git commit -m "data: $(date -u +%FT%TZ)"
-          git pull --rebase --autostash
-          git push
+
+          # 用 -A 兜底：即使某个文件没生成也不会因 pathspec 报 128
+          git add -A
+
+          if git diff --staged --quiet; then
+            echo "本次无数据变更，跳过提交"
+            exit 0
+          fi
+
+          git commit -m "data: $(date -u +%FT%TZ)"
+
+          # 先同步远端再推，避免并发/历史不一致导致 rejected
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+          git push origin "HEAD:${GITHUB_REF_NAME}"
